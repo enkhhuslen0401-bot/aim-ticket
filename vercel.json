@@ -1,0 +1,9 @@
+
+{
+  "functions": {
+    "api/interactions.js": {
+      "maxDuration": 60,
+      "includeFiles": "assets/**"
+    }
+  }
+}
