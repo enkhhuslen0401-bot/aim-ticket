@@ -1,649 +1,521 @@
 
 import { verifyKey } from "discord-interactions";
 import { waitUntil } from "@vercel/functions";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { imageLog } from "../utils/imageLog.js";
 
-// =============================================
-// AIM TICKET SYSTEM V3.0
+// AIM TICKET SYSTEM V4.1
 // DEVELOPED BY ANCLOUS
-// VERCEL SERVERLESS | NO DATABASE
-// =============================================
+// VERCEL | NO DATABASE
 
 const e = process.env;
 
-const TOKEN = e.DISCORD_TOKEN;
-const PUBLIC_KEY = e.DISCORD_PUBLIC_KEY;
-const APP_ID = e.DISCORD_APPLICATION_ID;
-
-const GUILD_ID =
-  e.GUILD_ID || "868178849618333766";
-
-const CATEGORY_ID =
-  e.TICKET_CATEGORY_ID || "1512135344991113226";
-
-const LOG_ID =
-  e.TICKET_LOG_CHANNEL_ID || "1578448404860641311";
-
-const STAFF_ID =
-  e.SUPPORT_ROLE_ID || "1511070110247419904";
-
-const PANEL_ID =
-  e.PANEL_CHANNEL_ID || "1512135889638260786";
+const G = e.GUILD_ID || "868178849618333766";
+const C = e.TICKET_CATEGORY_ID || "1512135344991113226";
+const L = e.TICKET_LOG_CHANNEL_ID || "1578448404860641311";
+const S = e.SUPPORT_ROLE_ID || "1511070110247419904";
+const P = e.PANEL_CHANNEL_ID || "1512135889638260786";
+const A = e.DISCORD_APPLICATION_ID;
 
 const API = "https://discord.com/api/v10";
-
-const COLOR = 0xff1515;
-
-const QUIET = {
-  parse: []
-};
-
-// =============================================
-// TICKET TYPES
-// =============================================
+const QUIET = { parse: [] };
+const FOOTER = "AIM SUPPORT SYSTEM • ANCLOUS | V4.1";
+const ctx = new AsyncLocalStorage();
 
 const TYPES = {
-  join: {
-    label: "Clan Application",
-    emoji: "🎯",
-    description: "AIM CLAN-д элсэх хүсэлт"
-  },
-
-  report: {
-    label: "Player Report",
-    emoji: "🚩",
-    description: "Тоглогчийн талаар мэдээлэх"
-  },
-
-  staff: {
-    label: "Staff Report",
-    emoji: "🛡️",
-    description: "Админтай холбоотой гомдол"
-  },
-
-  partner: {
-    label: "Partnership",
-    emoji: "🤝",
-    description: "Хамтын ажиллагааны хүсэлт"
-  },
-
-  general: {
-    label: "General Support",
-    emoji: "💬",
-    description: "Бусад асуулт, тусламж"
-  }
+  join: [
+    "Clan Application",
+    "🎯",
+    "AIM CLAN-д элсэх хүсэлт"
+  ],
+  report: [
+    "Player Report",
+    "🚩",
+    "Тоглогчийн талаар мэдээлэх"
+  ],
+  staff: [
+    "Staff Report",
+    "🛡️",
+    "Админтай холбоотой гомдол"
+  ],
+  partner: [
+    "Partnership",
+    "🤝",
+    "Хамтын ажиллагааны хүсэлт"
+  ],
+  general: [
+    "General Support",
+    "💬",
+    "Бусад асуулт, тусламж"
+  ]
 };
 
-// =============================================
-// DISCORD REST API
-// =============================================
+// AUTOMATIC APPLICATION
+
+const APPLICATION = [
+  "**WELCOME TO SHRINE OF AIMERS**",
+  "AIM CLAN-д элсэх хүсэлт гаргасанд баярлалаа. Дараах асуултуудад дугаарын дагуу хариулна уу.",
+  "**1.** Хэдэн настай вэ?",
+  "**2.** CS- дээр хэдэн цагтай вэ?",
+  "**3.** AIM CLAN-д орох болсон гол шалтгаан?",
+  "**4.** Steam Link",
+  "**5.** Faceit Link",
+  "FACEIT бүртгэл байхгүй бол байхгүй гэж бичээрэй. Нууц үг, token, хувийн холбоо барих мэдээлэл бүү илгээ."
+].join("\n\n");
+
+const sleep = ms =>
+  new Promise(resolve => setTimeout(resolve, ms));
+
+const remaining = () =>
+  (ctx.getStore()?.deadline ?? Date.now() + 12000)
+  - Date.now();
+
+const routeName = path =>
+  path.startsWith("/webhooks/")
+    ? "/webhooks/[redacted]"
+    : path.split("?")[0];
+
+// DISCORD REST API + RATE LIMIT FIX
 
 async function api(
   path,
   method = "GET",
   body,
-  authorized = true
+  auth = true
 ) {
-
   const form = body instanceof FormData;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const left = remaining();
 
-    const response = await fetch(API + path, {
+    if (left < 500) {
+      throw Error(
+        "Хугацааны хязгаар тулгарлаа. Дахин оролдоно уу."
+      );
+    }
+
+    const r = await fetch(API + path, {
       method,
-
       headers: {
-        ...(authorized ? {
-          Authorization: `Bot ${TOKEN}`
+        ...(auth ? {
+          Authorization: `Bot ${e.DISCORD_TOKEN}`
         } : {}),
-
         ...(form ? {} : {
           "Content-Type": "application/json"
         })
       },
-
       body: body === undefined
         ? undefined
         : form
           ? body
           : JSON.stringify(body),
-
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(
+        Math.max(1, Math.min(12000, left))
+      )
     });
 
-    if (response.status === 429) {
+    if (r.status === 429) {
+      const data = await r.json().catch(() => ({}));
 
-      const data = await response.json();
-
-      const delay = Math.min(
-        Number(data.retry_after || 1) * 1000,
-        5000
+      const seconds = Number(
+        data.retry_after ??
+        r.headers.get("retry-after") ??
+        1
       );
 
-      await new Promise(resolve =>
-        setTimeout(resolve, delay)
+      const delay = (
+        Number.isFinite(seconds) && seconds >= 0
+          ? seconds
+          : 1
+      ) * 1000 + 150;
+
+      console.warn(
+        "DISCORD 429",
+        method,
+        routeName(path),
+        "retry_after:",
+        seconds
       );
 
+      if (
+        attempt === 4 ||
+        delay + 1000 > remaining()
+      ) {
+        throw Error(
+          `Discord rate limit: ${Math.ceil(delay / 1000)} секундийн дараа дахин оролдоно уу.`
+        );
+      }
+
+      await sleep(delay);
       continue;
     }
 
-    if (!response.ok) {
-
-      const error = await response.text();
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
 
       console.error(
-        "DISCORD API:",
+        "DISCORD API",
         method,
-        path.split("/").slice(0, 3).join("/"),
-        response.status,
-        error.slice(0, 500)
+        routeName(path),
+        r.status,
+        err.code ?? ""
       );
 
-      throw new Error(
-        `Discord API error: ${response.status}`
+      throw Error(
+        `Discord API ${r.status}${err.code ? ` (${err.code})` : ""}`
       );
     }
 
-    if (response.status === 204) {
-      return null;
-    }
+    if (r.status === 204) return null;
 
-    const text = await response.text();
-
+    const text = await r.text();
     return text ? JSON.parse(text) : null;
   }
-
-  throw new Error("Discord rate limit.");
 }
 
-// =============================================
 // BASIC FUNCTIONS
-// =============================================
 
-const send = (channelId, data) =>
-  api(
-    `/channels/${channelId}/messages`,
-    "POST",
-    data
-  );
+const send = (id, body) =>
+  api(`/channels/${id}/messages`, "POST", body);
 
-const getChannel = id =>
-  api(`/channels/${id}`);
+const patch = (id, msg, body) =>
+  api(`/channels/${id}/messages/${msg}`, "PATCH", body);
 
-const getUser = interaction =>
-  interaction.member?.user ||
-  interaction.user;
+const getMessage = (id, msg) =>
+  api(`/channels/${id}/messages/${msg}`);
 
-const isAdmin = interaction =>
-  (
-    BigInt(
-      interaction.member?.permissions || "0"
-    ) & 8n
-  ) !== 0n;
+const userOf = i => i.member?.user || i.user;
 
-const isStaff = interaction =>
-  isAdmin(interaction) ||
-  Boolean(
-    interaction.member?.roles?.includes(STAFF_ID)
-  );
+const admin = i =>
+  (BigInt(i.member?.permissions || "0") & 8n) !== 0n;
 
-function embed(title, description) {
-  return {
-    title,
-    description,
-    color: COLOR,
+const staff = i =>
+  admin(i) || Boolean(i.member?.roles?.includes(S));
 
-    footer: {
-      text: "AIM SUPPORT SYSTEM • ANCLOUS"
-    },
+const row = (...components) => ({
+  type: 1,
+  components
+});
 
-    timestamp: new Date().toISOString()
-  };
-}
-
-function button(
-  customId,
+const btn = (
+  custom_id,
   label,
   style = 2,
-  emoji = null
-) {
+  disabled = false
+) => ({
+  type: 2,
+  custom_id,
+  label,
+  style,
+  disabled
+});
 
-  return {
-    type: 2,
-    custom_id: customId,
-    label,
-    style,
+const embed = (title, description) => ({
+  title,
+  description,
+  color: 0xff1515,
+  footer: { text: FOOTER },
+  timestamp: new Date().toISOString()
+});
 
-    ...(emoji ? {
-      emoji: { name: emoji }
-    } : {})
-  };
-}
+const mention = id => `<@${id}>`;
 
-function row(...components) {
-  return {
-    type: 1,
-    components
-  };
-}
+const timeValue = ms =>
+  ms ? `<t:${Math.floor(ms / 1000)}:R>` : "—";
 
-function controls(disabled = false) {
+const parseTime = text =>
+  Number(
+    /^<t:(\d+):R>$/.exec(text || "")?.[1] || 0
+  ) * 1000;
 
-  const buttons = [
-    button("claim", "Claim", 1, "👤"),
-    button("unclaim", "Unclaim", 2),
-    button("close", "Close Ticket", 4, "🔒")
-  ];
+const parseMention = text =>
+  /^<@(\d{17,20})>$/.exec(text || "")?.[1] || null;
 
-  return [
-    row(
-      ...buttons.map(b => ({
-        ...b,
-        disabled
-      }))
-    )
-  ];
-}
+const field = (name, value, inline = true) => ({
+  name,
+  value: String(value),
+  inline
+});
 
-// =============================================
-// TICKET DATA STORAGE
-// DISCORD CHANNEL TOPIC
-// =============================================
+// TICKET METADATA
 
-function ticketData(channel) {
+function ticketData(ch) {
+  if (
+    ch.guild_id !== G ||
+    ch.parent_id !== C ||
+    !ch.topic?.startsWith("AIM:")
+  ) {
+    throw Error("Энэ суваг AIM ticket биш.");
+  }
+
+  const t = JSON.parse(ch.topic.slice(4));
 
   if (
-    channel.guild_id !== GUILD_ID ||
-    channel.parent_id !== CATEGORY_ID ||
-    !channel.topic?.startsWith("AIM:")
+    !/^\d{17,20}$/.test(t.owner || "") ||
+    !Object.hasOwn(TYPES, t.kind)
   ) {
-
-    throw new Error(
-      "Энэ суваг AIM ticket биш."
-    );
+    throw Error("Ticket metadata алдаатай.");
   }
 
-  try {
-
-    const data = JSON.parse(
-      channel.topic.slice(4)
-    );
-
-    if (
-      !data.owner ||
-      !TYPES[data.kind]
-    ) {
-      throw new Error("Invalid data.");
-    }
-
-    return data;
-
-  } catch {
-
-    throw new Error(
-      "Ticket metadata алдаатай байна."
-    );
-  }
+  return t;
 }
 
-async function saveTicket(channelId, data) {
+// TICKET PANEL STATE
 
-  return api(
-    `/channels/${channelId}`,
-    "PATCH",
-    {
-      topic: "AIM:" + JSON.stringify(data)
-    }
-  );
-}
+function panelBody(id, t) {
+  const closing = t.status === "closing";
+  const archived = t.status === "archived";
 
-// =============================================
-// GET ALL TICKET MESSAGES
-// =============================================
+  const description = t.kind === "join"
+    ? APPLICATION
+    : "Асуудлаа дэлгэрэнгүй тайлбарлана уу. Support Staff хариу өгөх болно.";
 
-async function getHistory(channelId) {
-
-  let messages = [];
-  let before = null;
-
-  while (true) {
-
-    const batch = await api(
-      `/channels/${channelId}/messages?limit=100` +
-      (before ? `&before=${before}` : "")
-    );
-
-    if (!batch?.length) {
-      break;
-    }
-
-    messages.push(...batch);
-
-    if (batch.length < 100) {
-      break;
-    }
-
-    before = batch.at(-1).id;
-  }
-
-  return messages.reverse();
-}
-
-// =============================================
-// UPLOAD PNG IMAGE
-// =============================================
-
-async function uploadPNG(
-  channelId,
-  buffer,
-  filename
-) {
-
-  const form = new FormData();
-
-  form.append(
-    "payload_json",
-
-    JSON.stringify({
-      attachments: [
-        {
-          id: 0,
-          filename
-        }
-      ],
-
-      allowed_mentions: QUIET
-    })
-  );
-
-  form.append(
-    "files[0]",
-    new Blob([buffer], {
-      type: "image/png"
-    }),
-    filename
-  );
-
-  return api(
-    `/channels/${channelId}/messages`,
-    "POST",
-    form
-  );
-}
-
-// =============================================
-// ARCHIVE ORIGINAL ATTACHMENTS
-// =============================================
-
-async function archiveAttachments(
-  ticketId,
-  messages
-) {
-
-  for (const message of messages) {
-
-    for (
-      const attachment of
-      message.attachments || []
-    ) {
-
-      const url = new URL(attachment.url);
-
-      const allowedHosts = [
-        "cdn.discordapp.com",
-        "media.discordapp.net"
-      ];
-
-      if (
-        url.protocol !== "https:" ||
-        !allowedHosts.includes(url.hostname)
-      ) {
-        throw new Error(
-          "Attachment URL invalid."
-        );
-      }
-
-      // Protect serverless memory usage.
-
-      const maxSize = 10 * 1024 * 1024;
-
-      if (attachment.size > maxSize) {
-        throw new Error(
-          "10MB-аас том хавсралт байна. " +
-          "Гараар архивлах шаардлагатай."
-        );
-      }
-
-      const response = await fetch(url, {
-        redirect: "error",
-        signal: AbortSignal.timeout(10000)
-      });
-
-      if (!response.ok) {
-        throw new Error(
-          "Хавсралт татаж чадсангүй."
-        );
-      }
-
-      const buffer = await response.arrayBuffer();
-
-      if (buffer.byteLength > maxSize) {
-        throw new Error(
-          "Attachment size limit exceeded."
-        );
-      }
-
-      const form = new FormData();
-
-      form.append(
-        "payload_json",
-
-        JSON.stringify({
-          content:
-            `📎 Ticket: ${ticketId}\n` +
-            `Author: ${message.author.username}\n` +
-            `Message ID: ${message.id}`,
-
-          allowed_mentions: QUIET,
-
-          attachments: [
-            {
-              id: 0,
-              filename: attachment.filename
-            }
-          ]
-        })
-      );
-
-      form.append(
-        "files[0]",
-
-        new Blob([buffer]),
-
-        attachment.filename
-      );
-
-      await api(
-        `/channels/${LOG_ID}/messages`,
-        "POST",
-        form
-      );
-    }
-  }
-}
-
-// =============================================
-// TICKET PANEL
-// =============================================
-
-async function setupPanel() {
-
-  return send(PANEL_ID, {
-
+  return {
     embeds: [
       {
         ...embed(
-          "AIM | SUPPORT CENTER",
-
-          "**WELCOME TO SHRINE OF AIMERS**\n\n" +
-
-          "Танд тохирох ангиллыг сонгон " +
-          "ticket нээнэ үү.\n\n" +
-
-          "🎯 **Clan Application**\n" +
-          "AIM CLAN-д элсэх хүсэлт.\n\n" +
-
-          "🚩 **Player Report**\n" +
-          "Тоглогчийн талаар мэдээлэх.\n\n" +
-
-          "🛡️ **Staff Report**\n" +
-          "Админтай холбоотой гомдол.\n\n" +
-
-          "🤝 **Partnership**\n" +
-          "Хамтын ажиллагааны хүсэлт.\n\n" +
-
-          "💬 **General Support**\n" +
-          "Бусад асуулт, тусламж.\n\n" +
-
-          "**━━━━━━━━━━━━━━━━━━━━**\n" +
-
-          "Ticket хаагдахад харилцан яриа " +
-          "болон хавсралтууд эрх бүхий " +
-          "админы архивт хадгалагдана.\n\n" +
-
-          "Нууц үг, token болон хувийн " +
-          "мэдээлэл бүү илгээнэ үү."
-        )
+          `AIM | ${TYPES[t.kind][0].toUpperCase()}`,
+          description
+        ),
+        fields: [
+          field("Ticket Owner", mention(t.owner)),
+          field(
+            "Assigned Staff",
+            t.claim ? mention(t.claim) : "Unclaimed"
+          ),
+          field(
+            "Status",
+            archived
+              ? "ARCHIVED"
+              : closing
+                ? "CLOSING"
+                : "OPEN"
+          ),
+          field(
+            "Claimed At",
+            timeValue(t.claimedAt)
+          ),
+          field(
+            "Closing Since",
+            timeValue(t.closingSince)
+          ),
+          field("Ticket ID", id, false)
+        ]
       }
     ],
+    components: [
+      row(
+        btn(
+          "claim",
+          "Claim",
+          1,
+          Boolean(t.claim) || closing || archived
+        ),
+        btn(
+          "unclaim",
+          "Unclaim",
+          2,
+          !t.claim || closing || archived
+        ),
+        btn(
+          "close",
+          closing || archived
+            ? "Retry Close"
+            : "Close Ticket",
+          4
+        )
+      )
+    ],
+    allowed_mentions: QUIET
+  };
+}
 
+async function readTicket(i) {
+  const id = i.channel_id;
+
+  const t = ticketData(
+    await api(`/channels/${id}`)
+  );
+
+  const modalId =
+    /^close-submit:(\d{17,20})$/
+      .exec(i.data?.custom_id || "")?.[1];
+
+  const mid =
+    modalId ||
+    i.message?.id ||
+    t.panelMessage;
+
+  if (
+    !mid ||
+    (t.panelMessage && t.panelMessage !== mid)
+  ) {
+    throw Error("Ticket panel олдсонгүй.");
+  }
+
+  const m = await getMessage(id, mid);
+
+  if (
+    m.author?.id !== A ||
+    !m.components?.some(r =>
+      r.components?.some(
+        b => b.custom_id === "close"
+      )
+    )
+  ) {
+    throw Error("Invalid ticket panel.");
+  }
+
+  const emb = m.embeds?.[0];
+
+  if (
+    [
+      FOOTER,
+      "AIM SUPPORT SYSTEM • ANCLOUS | V4"
+    ].includes(emb?.footer?.text)
+  ) {
+    const get = name =>
+      emb.fields?.find(f => f.name === name)?.value;
+
+    if (
+      get("Ticket ID") !== id ||
+      parseMention(get("Ticket Owner")) !== t.owner
+    ) {
+      throw Error("Invalid panel data.");
+    }
+
+    t.claim = parseMention(get("Assigned Staff"));
+    t.claimedAt = parseTime(get("Claimed At"));
+    t.closingSince = parseTime(get("Closing Since"));
+
+    t.status = {
+      OPEN: "open",
+      CLOSING: "closing",
+      ARCHIVED: "archived"
+    }[get("Status")];
+
+    if (!t.status) {
+      throw Error("Invalid ticket status.");
+    }
+  } else {
+    t.status ||= "open";
+    t.closingSince ||= 0;
+  }
+
+  t.panelMessage = mid;
+  return t;
+}
+
+const saveState = (id, t) =>
+  patch(id, t.panelMessage, panelBody(id, t));
+
+// SETUP SUPPORT CENTER
+
+async function setupPanel() {
+  return send(P, {
+    embeds: [
+      embed(
+        "AIM | SUPPORT CENTER",
+        "**WELCOME TO SHRINE OF AIMERS**\n\n" +
+        Object.values(TYPES)
+          .map(([label, emoji, desc]) =>
+            `${emoji} **${label}** — ${desc}`
+          )
+          .join("\n\n") +
+        "\n\nTicket хаагдахад чат болон хавсралтууд эрх бүхий админы архивт хадгалагдана. Нууц үг болон хувийн мэдээлэл бүү илгээ."
+      )
+    ],
     components: [
       row({
         type: 3,
         custom_id: "open",
-
-        placeholder:
-          "Select your ticket category",
-
+        placeholder: "Select your ticket category",
         min_values: 1,
         max_values: 1,
-
         options: Object.entries(TYPES).map(
-          ([value, data]) => ({
+          ([value, [label, emoji, description]]) => ({
             value,
-            label: data.label,
-            description: data.description,
-            emoji: {
-              name: data.emoji
-            }
+            label,
+            description,
+            emoji: { name: emoji }
           })
         )
       })
     ],
-
     allowed_mentions: QUIET
   });
 }
 
-// =============================================
 // CREATE PRIVATE TICKET
-// =============================================
 
-async function createTicket(
-  interaction,
-  user,
-  reply
-) {
-
-  if (interaction.channel_id !== PANEL_ID) {
+async function createTicket(i, u, reply) {
+  if (i.channel_id !== P) {
     return reply("Invalid ticket panel.");
   }
 
-  const kind = interaction.data.values?.[0];
+  const kind = i.data.values?.[0];
 
-  if (!TYPES[kind]) {
-    return reply("Invalid ticket category.");
+  if (!Object.hasOwn(TYPES, kind)) {
+    return reply("Invalid category.");
   }
 
   const channels = await api(
-    `/guilds/${GUILD_ID}/channels`
+    `/guilds/${G}/channels`
   );
 
-  const existing = channels.find(channel => {
-
+  const existing = channels.find(ch => {
     try {
-      return ticketData(channel).owner === user.id;
+      return ticketData(ch).owner === u.id;
     } catch {
       return false;
     }
-
   });
 
   if (existing) {
-
     return reply(
-      "Та аль хэдийн ticket нээсэн байна: " +
-      `<#${existing.id}>`
+      `Та аль хэдийн ticket нээсэн байна: <#${existing.id}>`
     );
   }
 
-  const ticket = {
-    owner: user.id,
-    ownerName: user.username,
+  const t = {
+    owner: u.id,
+    ownerName: u.username,
     kind,
-    claim: null,
-    claimName: null,
-    created: Date.now(),
-    status: "open"
+    created: Date.now()
   };
 
-  const name =
-    `ticket-${kind}-${user.username}`
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, "")
-      .slice(0, 90);
-
-  const channel = await api(
-    `/guilds/${GUILD_ID}/channels`,
+  const ch = await api(
+    `/guilds/${G}/channels`,
     "POST",
     {
-      name,
+      name: `ticket-${kind}-${u.username}`
+        .toLowerCase()
+        .replace(/[^a-z0-9-]/g, "")
+        .slice(0, 90),
+
       type: 0,
+      parent_id: C,
 
-      parent_id: CATEGORY_ID,
-
-      topic: "AIM:" + JSON.stringify(ticket),
+      topic: "AIM:" + JSON.stringify(t),
 
       permission_overwrites: [
-
-        // HIDE FROM EVERYONE
-
         {
-          id: GUILD_ID,
+          id: G,
           type: 0,
           deny: "1024"
         },
-
-        // TICKET OWNER
-
         {
-          id: user.id,
+          id: u.id,
           type: 1,
           allow: "117760"
         },
-
-        // SUPPORT STAFF
-
         {
-          id: STAFF_ID,
+          id: S,
           type: 0,
           allow: "117760"
         },
-
-        // BOT
-
         {
-          id: APP_ID,
+          id: A,
           type: 1,
           allow: "117776"
         }
@@ -652,403 +524,250 @@ async function createTicket(
   );
 
   try {
+    await send(ch.id, {
+      ...panelBody(ch.id, {
+        ...t,
+        status: "open"
+      }),
 
-    const message = await send(channel.id, {
-
-      content:
-        `<@${user.id}> <@&${STAFF_ID}>`,
+      content: `${mention(u.id)} <@&${S}>`,
 
       allowed_mentions: {
-        users: [user.id],
-        roles: [STAFF_ID]
-      },
-
-      embeds: [
-        {
-          ...embed(
-            `AIM | ${TYPES[kind].label}`,
-
-            "Таны ticket амжилттай үүслээ.\n\n" +
-
-            `**Ticket Owner:** <@${user.id}>\n` +
-            "**Assigned Staff:** Unclaimed\n" +
-            "**Status:** 🟢 OPEN\n\n" +
-
-            "Асуудлаа дэлгэрэнгүй тайлбарлана уу.\n" +
-
-            "Support Staff хариу өгөх болно."
-          ),
-
-          thumbnail: user.avatar
-            ? {
-                url:
-                  `https://cdn.discordapp.com/avatars/` +
-                  `${user.id}/${user.avatar}.png`
-              }
-            : undefined,
-
-          fields: [
-            {
-              name: "Ticket ID",
-              value: channel.id
-            },
-            {
-              name: "Category",
-              value: TYPES[kind].label
-            }
-          ]
-        }
-      ],
-
-      components: controls()
+        parse: [],
+        users: [u.id],
+        roles: [S]
+      }
     });
+  } catch (err) {
+    console.error("PANEL CREATION FAILED", ch.id);
 
-    ticket.panelMessage = message.id;
-
-    await saveTicket(channel.id, ticket);
-
-  } catch (error) {
-
-    await api(
-      `/channels/${channel.id}`,
-      "DELETE"
-    ).catch(() => {});
-
-    throw error;
+    throw Error(
+      `Ticket <#${ch.id}> үүссэн боловч panel байрлуулахад алдаа гарлаа. Админ шалгана уу.`
+    );
   }
 
   return reply(
-    `🎫 Ticket амжилттай үүслээ: <#${channel.id}>`
+    `🎫 Ticket амжилттай үүслээ: <#${ch.id}>`
   );
 }
 
-// =============================================
-// UPDATE TICKET INFO
-// =============================================
+// READ ALL MESSAGES
 
-async function updateTicketPanel(
-  channelId,
-  ticket,
-  disabled = false
-) {
+async function getHistory(id) {
+  const all = [];
+  let before;
 
-  if (!ticket.panelMessage) return;
+  for (;;) {
+    const batch = await api(
+      `/channels/${id}/messages?limit=100` +
+      (before ? `&before=${before}` : "")
+    );
 
-  await api(
-    `/channels/${channelId}/messages/${ticket.panelMessage}`,
+    all.push(...batch);
 
-    "PATCH",
-
-    {
-      embeds: [
-        embed(
-          `AIM | ${TYPES[ticket.kind].label}`,
-
-          `**Ticket Owner:** <@${ticket.owner}>\n` +
-
-          `**Assigned Staff:** ${
-            ticket.claim
-              ? `<@${ticket.claim}>`
-              : "Unclaimed"
-          }\n` +
-
-          `**Status:** ${
-            disabled
-              ? "🔴 CLOSING"
-              : "🟢 OPEN"
-          }\n\n` +
-
-          `**Ticket ID:** ${channelId}\n\n` +
-
-          "Асуудлаа дэлгэрэнгүй тайлбарлана уу."
-        )
-      ],
-
-      components: controls(disabled),
-
-      allowed_mentions: QUIET
+    if (batch.length < 100) {
+      return all.reverse();
     }
-  );
+
+    before = batch.at(-1).id;
+  }
 }
 
-// =============================================
-// CLAIM TICKET
-// =============================================
+// UPLOAD PNG AND ATTACHMENTS
 
-async function claimTicket(
+async function upload(
   id,
-  ticket,
-  user,
-  reply
+  filename,
+  buffer,
+  content = "",
+  type = "application/octet-stream"
 ) {
+  const form = new FormData();
 
-  if (ticket.claim) {
-
-    return reply(
-      `Ticket хариуцсан админ: <@${ticket.claim}>`
-    );
-  }
-
-  ticket.claim = user.id;
-  ticket.claimName = user.username;
-  ticket.claimedAt = Date.now();
-
-  await saveTicket(id, ticket);
-
-  await updateTicketPanel(id, ticket)
-    .catch(console.error);
-
-  await send(id, {
-
-    content:
-      `<@${ticket.owner}> <@${user.id}>`,
-
-    allowed_mentions: {
-      users: [
-        ...new Set([
-          ticket.owner,
-          user.id
-        ])
+  form.append(
+    "payload_json",
+    JSON.stringify({
+      content,
+      allowed_mentions: QUIET,
+      attachments: [
+        {
+          id: 0,
+          filename
+        }
       ]
-    },
-
-    embeds: [
-      embed(
-        "AIM | TICKET CLAIMED",
-
-        `**Assigned Staff:** <@${user.id}>\n\n` +
-
-        "Таны ticket-ийг админ " +
-        "хариуцаж авлаа."
-      )
-    ]
-  });
-
-  return reply(
-    "✅ Ticket хариуцаж авлаа."
+    })
   );
+
+  form.append(
+    "files[0]",
+    new Blob([buffer], { type }),
+    filename
+  );
+
+  return send(id, form);
 }
 
-// =============================================
-// UNCLAIM TICKET
-// =============================================
+const MAX_ATTACHMENT = 10 * 1024 * 1024;
 
-async function unclaimTicket(
-  interaction,
-  id,
-  ticket,
-  user,
-  reply
-) {
+async function archiveAttachments(id, messages) {
+  for (const m of messages) {
+    for (const a of m.attachments || []) {
+      const url = new URL(a.url);
 
-  if (!ticket.claim) {
-    return reply(
-      "Хариуцсан админ байхгүй."
-    );
+      if (
+        url.protocol !== "https:" ||
+        ![
+          "cdn.discordapp.com",
+          "media.discordapp.net"
+        ].includes(url.hostname)
+      ) {
+        throw Error("Invalid attachment URL.");
+      }
+
+      if (a.size > MAX_ATTACHMENT) {
+        throw Error(
+          "10 MB-аас том хавсралтыг гараар архивлана уу."
+        );
+      }
+
+      if (remaining() < 1000) {
+        throw Error("Архивлах хугацаа дууслаа.");
+      }
+
+      const r = await fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(
+          Math.max(
+            1,
+            Math.min(10000, remaining())
+          )
+        )
+      });
+
+      if (!r.ok) {
+        throw Error("Хавсралт татаж чадсангүй.");
+      }
+
+      const buffer = await r.arrayBuffer();
+
+      if (buffer.byteLength > MAX_ATTACHMENT) {
+        throw Error("Attachment too large.");
+      }
+
+      await upload(
+        L,
+        a.filename,
+        buffer,
+        `📎 Ticket: ${id} | Message: ${m.id} | Author ID: ${m.author.id}`
+      );
+    }
   }
-
-  if (
-    ticket.claim !== user.id &&
-    !isAdmin(interaction)
-  ) {
-    return reply(
-      "Та энэ ticket-ийн хариуцсан админ биш."
-    );
-  }
-
-  ticket.claim = null;
-  ticket.claimName = null;
-
-  delete ticket.claimedAt;
-
-  await saveTicket(id, ticket);
-
-  await updateTicketPanel(id, ticket)
-    .catch(console.error);
-
-  await send(id, {
-
-    embeds: [
-      embed(
-        "AIM | TICKET UNCLAIMED",
-
-        "Ticket дахин хариуцаж авахад бэлэн."
-      )
-    ],
-
-    allowed_mentions: QUIET
-  });
-
-  return reply(
-    "✅ Ticket unclaimed."
-  );
 }
 
-// =============================================
-// SEND STAFF RATING
-// =============================================
+// STAFF RATING SYSTEM
 
-async function sendRating(
-  ticketId,
-  ticket,
-  logId
-) {
-
-  if (!ticket.claim) return;
+async function sendRating(id, t, logId) {
+  if (!t.claim) return;
 
   const dm = await api(
     "/users/@me/channels",
     "POST",
     {
-      recipient_id: ticket.owner
+      recipient_id: t.owner
     }
   );
 
-  await send(dm.id, {
-
+  return send(dm.id, {
     embeds: [
       embed(
         "AIM | SUPPORT FEEDBACK",
-
-        "**THANK YOU FOR CONTACTING AIM**\n\n" +
-
-        `**Ticket:** ${ticketId}\n` +
-
-        `**Assigned Staff:** <@${ticket.claim}>\n\n` +
-
-        "Админы үйлчилгээг үнэлнэ үү.\n\n" +
-
-        "⭐ 1 — Маш муу\n" +
-        "⭐ 2 — Муу\n" +
-        "⭐ 3 — Дундаж\n" +
-        "⭐ 4 — Сайн\n" +
-        "⭐ 5 — Маш сайн"
+        `**Ticket:** ${id}\n` +
+        `**Assigned Staff:** ${mention(t.claim)}\n\n` +
+        "Админы үйлчилгээг 1–5 одоор үнэлнэ үү."
       )
     ],
-
     components: [
       row(
-        ...[1, 2, 3, 4, 5].map(number =>
-          button(
-            `rate:${logId}:${number}`,
-            `${number} ★`,
-            number === 5 ? 3 : 2
+        ...[1, 2, 3, 4, 5].map(n =>
+          btn(
+            `rate:${logId}:${n}`,
+            `${n} ★`,
+            n === 5 ? 3 : 2
           )
         )
       )
     ],
-
     allowed_mentions: QUIET
   });
 }
 
-// =============================================
-// HANDLE STAFF RATING
-// =============================================
+async function rateTicket(i, u, reply) {
+  const [, id, raw] =
+    i.data.custom_id.split(":");
 
-async function rateTicket(
-  interaction,
-  user,
-  reply
-) {
-
-  const [, logId, score] =
-    interaction.data.custom_id.split(":");
-
-  const rating = Number(score);
+  const n = Number(raw);
 
   if (
-    !/^\d{17,20}$/.test(logId) ||
-    !Number.isInteger(rating) ||
-    rating < 1 ||
-    rating > 5
+    !/^\d{17,20}$/.test(id) ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > 5
   ) {
-
     return reply("Invalid rating.");
   }
 
-  const log = await api(
-    `/channels/${LOG_ID}/messages/${logId}`
-  );
-
-  if (log.author.id !== APP_ID) {
-    return reply("Invalid archive.");
-  }
-
-  const original = log.embeds?.[0];
+  const log = await getMessage(L, id);
+  const emb = log.embeds?.[0];
 
   if (
-    original?.title !==
-    "AIM | TICKET CLOSED"
+    log.author?.id !== A ||
+    emb?.title !== "AIM | TICKET CLOSED"
   ) {
     return reply("Invalid archive.");
   }
 
-  const fields = original.fields || [];
-
-  const owner = fields.find(
-    field => field.name === "Owner ID"
-  )?.value;
-
-  const staff = fields.find(
-    field => field.name === "Staff ID"
-  )?.value;
-
-  const previous = fields.find(
-    field => field.name === "Rating"
-  )?.value;
+  const get = name =>
+    emb.fields?.find(f => f.name === name)?.value;
 
   if (
-    owner !== user.id ||
-    !staff ||
-    staff === "Unclaimed"
+    get("Owner ID") !== u.id ||
+    !/^\d{17,20}$/.test(get("Staff ID") || "")
   ) {
     return reply("Үнэлгээ өгөх эрхгүй.");
   }
 
-  if (previous !== "Pending") {
+  if (get("Rating") !== "Pending") {
     return reply(
       "Та өмнө нь үнэлгээ өгсөн байна."
     );
   }
 
   const updated = {
-    ...original,
+    title: emb.title,
+    description: emb.description,
+    color: emb.color,
+    footer: emb.footer,
+    timestamp: emb.timestamp,
 
-    fields: fields.map(field => {
-
-      if (field.name !== "Rating") {
-        return field;
-      }
-
-      return {
-        ...field,
-        value:
-          "⭐".repeat(rating) +
-          ` (${rating}/5)`
-      };
-    })
+    fields: emb.fields.map(f =>
+      f.name === "Rating"
+        ? {
+            ...f,
+            value: `${"⭐".repeat(n)} (${n}/5)`
+          }
+        : f
+    )
   };
 
-  await api(
-    `/channels/${LOG_ID}/messages/${logId}`,
+  await patch(L, id, {
+    embeds: [updated],
+    allowed_mentions: QUIET
+  });
 
-    "PATCH",
-
-    {
-      embeds: [updated],
-      allowed_mentions: QUIET
-    }
-  );
-
-  if (interaction.message?.id) {
-
-    await api(
-      `/channels/${interaction.channel_id}` +
-      `/messages/${interaction.message.id}`,
-
-      "PATCH",
-
+  if (i.message?.id) {
+    await patch(
+      i.channel_id,
+      i.message.id,
       {
         components: []
       }
@@ -1056,186 +775,244 @@ async function rateTicket(
   }
 
   return reply(
-    "Үнэлгээ өгсөнд баярлалаа!\n" +
-    "⭐".repeat(rating)
+    "Үнэлгээ өгсөнд баярлалаа! " +
+    "⭐".repeat(n)
   );
 }
 
-// =============================================
-// CLOSE AND ARCHIVE TICKET
-// =============================================
+// MESSAGE CONTENT VERIFICATION
 
-async function closeTicket(
-  interaction,
-  id,
-  ticket,
-  user,
-  reply
-) {
+function transcriptMessages(messages) {
+  for (const m of messages) {
+    if (
+      !m.author?.bot &&
+      [0, 19].includes(m.type) &&
+      !m.content &&
+      !m.attachments?.length &&
+      !m.embeds?.length &&
+      !m.sticker_items?.length &&
+      !m.poll &&
+      !m.components?.length
+    ) {
+      throw Error(
+        "Хэрэглэгчийн мессежийн агуулга хоосон байна. Message Content Intent-ийг шалгана уу."
+      );
+    }
+  }
 
-  const reason =
-    interaction.data.components
-      ?.flatMap(component =>
-        component.components || [component.component]
-      )
-      .find(component =>
-        component?.custom_id === "reason"
-      )?.value?.trim();
+  return messages.map(m => {
+    const extra = (m.embeds || [])
+      .flatMap(e => [
+        e.title,
+        e.description,
+        ...(e.fields || []).map(
+          f => `${f.name}: ${f.value}`
+        ),
+        e.image?.url,
+        e.thumbnail?.url
+      ])
+      .filter(Boolean);
 
-  if (!reason) {
+    const stickers = (m.sticker_items || [])
+      .map(s => `[Sticker: ${s.name}]`);
+
+    const content = [
+      m.content,
+      ...extra,
+      ...stickers,
+      m.poll?.question?.text
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .replace(
+        /[\x00-\x08\x0B\x0C\x0E-\x1F]/g,
+        ""
+      );
+
+    return {
+      ...m,
+      content
+    };
+  });
+}
+
+// CLOSE AND ARCHIVE
+
+async function closeTicket(i, id, t, u, reply) {
+  const reason = i.data.components
+    ?.flatMap(c =>
+      c.components || [c.component]
+    )
+    .find(c =>
+      c?.custom_id === "reason"
+    )?.value?.trim();
+
+  if (!reason || reason.length > 500) {
     return reply(
-      "Ticket хаах шалтгаан бичнэ үү."
+      "Хаах шалтгаанаа бичнэ үү (1–500 тэмдэгт)."
     );
   }
 
-  if (ticket.status !== "open") {
+  if (
+    t.status === "closing" &&
+    Date.now() - t.closingSince < 90000
+  ) {
     return reply(
-      "Ticket аль хэдийн хаагдаж байна."
+      "Архив үүсгэж байна. 90 секундийн дараа шаардлагатай бол дахин оролдоно уу."
     );
   }
 
-  ticket.status = "closing";
+  if (
+    !["open", "closing", "archived"]
+      .includes(t.status)
+  ) {
+    return reply("Invalid ticket status.");
+  }
 
-  await saveTicket(id, ticket);
+  const logChannel = await api(`/channels/${L}`);
 
-  let archived = false;
+  if (
+    logChannel.guild_id !== G ||
+    ![0, 5].includes(logChannel.type) ||
+    L === id
+  ) {
+    throw Error("Ticket log сувгийн ID буруу байна.");
+  }
+
+  t.status = "closing";
+  t.closingSince = Date.now();
+
+  await saveState(id, t);
+
+  let summary;
+
+  const description =
+    `**Ticket ID:** ${id}\n` +
+    `**Owner:** ${mention(t.owner)}\n` +
+    `**Assigned Staff:** ${t.claim ? mention(t.claim) : "Unclaimed"}\n` +
+    `**Closed By:** ${mention(u.id)}\n` +
+    `**Reason:** ${reason}`;
 
   try {
+    // CREATE LOG MESSAGE FIRST
 
-    await updateTicketPanel(
-      id,
-      ticket,
-      true
-    ).catch(console.error);
+    summary = await send(L, {
+      embeds: [
+        embed(
+          "AIM | ARCHIVING",
+          description +
+          "\n\nАрхив үүсгэж байна..."
+        )
+      ],
+      allowed_mentions: QUIET
+    });
 
     const messages = await getHistory(id);
 
-    // GENERATE PNG TRANSCRIPT
+    if (!messages.length) {
+      throw Error(
+        "Чатны түүх олдсонгүй. Read Message History эрхийг шалгана уу."
+      );
+    }
+
+    const last = messages.at(-1)?.id;
+
+    // GENERATE PNG
 
     const pages = await imageLog(
       {
-        ...ticket,
+        ...t,
         id
       },
-
-      messages,
-
+      transcriptMessages(messages),
       reason
     );
 
     if (!pages?.length) {
-      throw new Error(
-        "PNG archive generation failed."
-      );
+      throw Error("PNG archive generation failed.");
     }
+
+    // SEND ALL PNG PAGES
 
     for (let n = 0; n < pages.length; n++) {
-
-      await uploadPNG(
-        LOG_ID,
+      await upload(
+        L,
+        `AIM-TICKET-${id}-${n + 1}.png`,
         pages[n],
-        `AIM-TICKET-${id}-${n + 1}.png`
+        `Ticket ${id} | Page ${n + 1}/${pages.length}`,
+        "image/png"
       );
     }
 
-    // ARCHIVE ALL ATTACHMENTS
+    // SAVE ORIGINAL FILES
 
-    await archiveAttachments(
-      id,
-      messages
-    );
+    await archiveAttachments(id, messages);
 
-    const duration = Math.max(
-      0,
-      Math.floor(
-        (Date.now() - ticket.created) / 60000
-      )
-    );
+    t.status = "archived";
 
-    const claimTime = ticket.claimedAt
+    await saveState(id, t);
 
-      ? `${Math.floor(
-          (ticket.claimedAt - ticket.created) / 1000
-        )} seconds`
+    // UPDATE LOG SUMMARY
 
-      : "Unclaimed";
-
-    // ARCHIVE SUMMARY
-
-    const log = await send(LOG_ID, {
-
+    await patch(L, summary.id, {
       embeds: [
         {
           ...embed(
             "AIM | TICKET CLOSED",
-
-            `**Ticket ID:** ${id}\n` +
-
-            `**Ticket Owner:** <@${ticket.owner}>\n` +
-
-            `**Assigned Staff:** ${
-              ticket.claim
-                ? `<@${ticket.claim}>`
-                : "Unclaimed"
-            }\n` +
-
-            `**Closed By:** <@${user.id}>\n\n` +
-
-            `**Reason:** ${reason}\n\n` +
-
-            "**Status:** 🔴 CLOSED"
+            description
           ),
 
           fields: [
-            {
-              name: "Owner ID",
-              value: ticket.owner,
-              inline: true
-            },
+            field("Owner ID", t.owner),
 
-            {
-              name: "Staff ID",
-              value: ticket.claim || "Unclaimed",
-              inline: true
-            },
+            field(
+              "Staff ID",
+              t.claim || "Unclaimed"
+            ),
 
-            {
-              name: "Category",
-              value: TYPES[ticket.kind].label,
-              inline: true
-            },
+            field(
+              "Category",
+              TYPES[t.kind][0]
+            ),
 
-            {
-              name: "Duration",
-              value: `${duration} minutes`,
-              inline: true
-            },
+            field(
+              "Duration",
+              `${Math.max(
+                0,
+                Math.floor(
+                  (Date.now() - t.created) / 60000
+                )
+              )} min`
+            ),
 
-            {
-              name: "Claim Time",
-              value: claimTime,
-              inline: true
-            },
+            field(
+              "Claim Time",
+              t.claimedAt
+                ? `${Math.max(
+                    0,
+                    Math.floor(
+                      (t.claimedAt - t.created) / 1000
+                    )
+                  )} sec`
+                : "Unclaimed"
+            ),
 
-            {
-              name: "Rating",
-              value: ticket.claim
+            field(
+              "Rating",
+              t.claim
                 ? "Pending"
-                : "Not applicable",
-              inline: true
-            },
+                : "Not applicable"
+            ),
 
-            {
-              name: "Messages Archived",
-              value: String(messages.length),
-              inline: true
-            },
+            field(
+              "Messages Archived",
+              messages.length
+            ),
 
-            {
-              name: "PNG Pages",
-              value: String(pages.length),
-              inline: true
-            }
+            field(
+              "PNG Pages",
+              pages.length
+            )
           ]
         }
       ],
@@ -1243,171 +1020,146 @@ async function closeTicket(
       allowed_mentions: QUIET
     });
 
-    // ARCHIVE COMPLETED
+    // CHECK FOR NEW MESSAGES
 
-    archived = true;
+    const latest = await api(
+      `/channels/${id}/messages?limit=1`
+    );
 
-    await saveTicket(id, {
-      ...ticket,
-      status: "archived",
-      logId: log.id
-    });
-
-    // SEND DM FEEDBACK
-
-    if (ticket.claim) {
-
-      try {
-
-        await sendRating(
-          id,
-          ticket,
-          log.id
-        );
-
-      } catch {
-
-        await send(LOG_ID, {
-
-          content:
-            `Ticket ${id}: Хэрэглэгчид ` +
-            "DM үнэлгээ илгээж чадсангүй.",
-
-          allowed_mentions: QUIET
-
-        }).catch(() => {});
-      }
+    if (latest[0]?.id !== last) {
+      throw Error(
+        "Архивлах явцад шинэ мессеж ирсэн. Дахин Close хийнэ үү."
+      );
     }
 
-    await reply(
-      "✅ Ticket амжилттай архивлагдлаа."
-    ).catch(() => {});
-
-    // DELETE ONLY AFTER ARCHIVING
+    // DELETE ONLY AFTER SUCCESSFUL ARCHIVE
 
     await api(
       `/channels/${id}`,
       "DELETE"
     );
 
-  } catch (error) {
+  } catch (err) {
+    const local = ctx.getStore();
 
-    if (!archived) {
-
-      ticket.status = "open";
-
-      await saveTicket(id, ticket)
-        .catch(() => {});
-
-      await updateTicketPanel(
-        id,
-        ticket,
-        false
-      ).catch(() => {});
+    if (local) {
+      local.deadline = local.cleanupDeadline;
     }
 
-    console.error(
-      "ARCHIVE FAILED:",
-      error.message
-    );
+    t.status = "open";
+    t.closingSince = 0;
 
-    throw new Error(
-      archived
-        ? "Архив хадгалагдсан. Сувгийг устгаж чадсангүй."
-        : "Архивлахад алдаа гарлаа. Ticket устгагдаагүй."
+    await saveState(id, t)
+      .catch(() => {});
+
+    if (summary) {
+      await patch(L, summary.id, {
+        embeds: [
+          embed(
+            "AIM | ARCHIVE FAILED",
+            description +
+            "\n\n" +
+            String(err.message).slice(0, 500)
+          )
+        ],
+        allowed_mentions: QUIET
+      }).catch(() => {});
+    }
+
+    throw Error(
+      `Ticket хаалт баталгаажаагүй: ${err.message}`
     );
   }
+
+  if (t.claim) {
+    await sendRating(id, t, summary.id)
+      .catch(err =>
+        console.warn(
+          "RATING DM FAILED",
+          id,
+          err.message
+        )
+      );
+  }
+
+  await reply(
+    "✅ Ticket амжилттай архивлагдаж хаагдлаа."
+  ).catch(() => {});
 }
 
-// =============================================
-// MAIN INTERACTION ROUTER
-// =============================================
+// INTERACTION ROUTER
 
-async function run(interaction) {
-
-  const user = getUser(interaction);
-
-  const data = interaction.data || {};
-
-  const action = data.custom_id || "";
-
-  const id = interaction.channel_id;
-
-  // Interaction webhook does not need Bot auth.
+async function run(i) {
+  const u = userOf(i);
+  const d = i.data || {};
+  const action = d.custom_id || "";
+  const id = i.channel_id;
 
   const reply = content =>
     api(
-
-      `/webhooks/${APP_ID}/${interaction.token}` +
-      "/messages/@original",
-
+      `/webhooks/${A}/${i.token}/messages/@original`,
       "PATCH",
-
       {
-        content,
+        content: String(content).slice(0, 1900),
         allowed_mentions: QUIET
       },
-
       false
     );
 
   try {
+    // SETUP
 
-    // SETUP COMMAND
-
-    if (data.name === "setup") {
-
-      if (!isAdmin(interaction)) {
-        return reply(
+    if (d.name === "setup") {
+      if (!admin(i)) {
+        return await reply(
           "Administrator эрх шаардлагатай."
         );
       }
 
       await setupPanel();
 
-      return reply(
+      return await reply(
         "✅ AIM Ticket Panel created."
       );
     }
 
-    // CREATE TICKET
+    // OPEN
 
     if (action === "open") {
-
-      return await createTicket(
-        interaction,
-        user,
-        reply
-      );
+      return await createTicket(i, u, reply);
     }
 
-    // STAFF RATING
+    // RATING
 
     if (action.startsWith("rate:")) {
-
-      return await rateTicket(
-        interaction,
-        user,
-        reply
-      );
+      return await rateTicket(i, u, reply);
     }
 
-    if (!isStaff(interaction)) {
-
-      return reply(
+    if (!staff(i)) {
+      return await reply(
         "Support Staff эрх шаардлагатай."
       );
     }
 
-    // VERIFY CURRENT TICKET
+    const t = await readTicket(i);
 
-    const channel = await getChannel(id);
+    // CLOSE
 
-    const ticket = ticketData(channel);
+    if (
+      action === "close-submit" ||
+      action.startsWith("close-submit:")
+    ) {
+      return await closeTicket(
+        i,
+        id,
+        t,
+        u,
+        reply
+      );
+    }
 
-    if (ticket.status !== "open") {
-
-      return reply(
+    if (t.status !== "open") {
+      return await reply(
         "Ticket хаагдаж байгаа эсвэл архивлагдсан."
       );
     }
@@ -1415,77 +1167,116 @@ async function run(interaction) {
     // CLAIM
 
     if (action === "claim") {
+      if (t.claim) {
+        return await reply(
+          `Хариуцсан админ: ${mention(t.claim)}`
+        );
+      }
 
-      return await claimTicket(
-        id,
-        ticket,
-        user,
-        reply
+      t.claim = u.id;
+      t.claimedAt = Date.now();
+
+      await saveState(id, t);
+
+      const users = [
+        ...new Set([t.owner, u.id])
+      ];
+
+      await send(id, {
+        content: users.map(mention).join(" "),
+
+        embeds: [
+          embed(
+            "AIM | TICKET CLAIMED",
+            `**Assigned Staff:** ${mention(u.id)}\n\n` +
+            "Таны ticket-ийг админ хариуцаж авлаа."
+          )
+        ],
+
+        allowed_mentions: {
+          parse: [],
+          users
+        }
+      });
+
+      return await reply(
+        "✅ Ticket хариуцаж авлаа."
       );
     }
 
     // UNCLAIM
 
     if (action === "unclaim") {
+      if (
+        !t.claim ||
+        (t.claim !== u.id && !admin(i))
+      ) {
+        return await reply(
+          "Та хариуцсан админ биш."
+        );
+      }
 
-      return await unclaimTicket(
-        interaction,
-        id,
-        ticket,
-        user,
-        reply
+      t.claim = null;
+      t.claimedAt = 0;
+
+      await saveState(id, t);
+
+      await send(id, {
+        embeds: [
+          embed(
+            "AIM | TICKET UNCLAIMED",
+            "Ticket дахин хариуцаж авахад бэлэн."
+          )
+        ],
+
+        allowed_mentions: QUIET
+      });
+
+      return await reply(
+        "✅ Ticket unclaimed."
       );
     }
 
-    // CLOSE
-
-    if (action === "close-submit") {
-
-      return await closeTicket(
-        interaction,
-        id,
-        ticket,
-        user,
-        reply
-      );
-    }
-
-    return reply(
+    return await reply(
       "Unknown interaction."
     );
 
-  } catch (error) {
-
+  } catch (err) {
     console.error(
-      "AIM ACTION ERROR:",
-      error.message
+      "AIM ACTION",
+      err.message
     );
+
+    const local = ctx.getStore();
+
+    if (local) {
+      local.deadline = local.cleanupDeadline;
+    }
 
     await reply(
       "❌ Үйлдэл амжилтгүй: " +
-      String(error.message).slice(0, 1000)
+      err.message
     ).catch(() => {});
   }
 }
 
-// =============================================
-// VERCEL WEB STANDARD HTTP HANDLER
-// FIXED FETCH EXPORT
-// =============================================
+// VERCEL HTTP ENDPOINT
+
+const ephemeral = content =>
+  Response.json({
+    type: 4,
+    data: {
+      content,
+      flags: 64
+    }
+  });
 
 export default {
-
   async fetch(request) {
-
-    // HEALTH CHECK
-
     if (request.method === "GET") {
-
       return new Response(
-        "AIM Ticket System is running.",
+        "AIM Ticket System V4.1 is running.",
         {
-          status: 200,
-
           headers: {
             "Content-Type":
               "text/plain; charset=utf-8"
@@ -1495,222 +1286,150 @@ export default {
     }
 
     if (request.method !== "POST") {
-
       return new Response(
-        "Method Not Allowed",
-
-        {
-          status: 405
-        }
+        null,
+        { status: 405 }
       );
     }
+
+    const raw = Buffer.from(
+      await request.arrayBuffer()
+    );
+
+    let valid = false;
 
     try {
-
-      // VERIFY DISCORD SIGNATURE
-
-      const raw = Buffer.from(
-        await request.arrayBuffer()
-      );
-
-      const signature =
+      valid = await verifyKey(
+        raw,
         request.headers.get(
           "x-signature-ed25519"
-        ) || "";
-
-      const timestamp =
+        ) || "",
         request.headers.get(
           "x-signature-timestamp"
-        ) || "";
-
-      let verified = false;
-
-      try {
-
-        verified = await verifyKey(
-          raw,
-          signature,
-          timestamp,
-          PUBLIC_KEY
-        );
-
-      } catch {
-
-        verified = false;
-      }
-
-      if (!verified) {
-
-        return new Response(
-          "Invalid request signature.",
-
-          {
-            status: 401
-          }
-        );
-      }
-
-      const interaction = JSON.parse(
-        raw.toString("utf8")
+        ) || "",
+        e.DISCORD_PUBLIC_KEY
       );
+    } catch {}
 
-      // DISCORD PING VERIFICATION
-
-      if (interaction.type === 1) {
-
-        return Response.json({
-          type: 1
-        });
-      }
-
-      const action =
-        interaction.data?.custom_id || "";
-
-      // RESTRICT TO AIM SERVER
-      // EXCEPT DM RATING BUTTONS
-
-      if (
-        interaction.guild_id !== GUILD_ID &&
-
-        !(
-          action.startsWith("rate:") &&
-          !interaction.guild_id
-        )
-      ) {
-
-        return Response.json({
-          type: 4,
-
-          data: {
-            content:
-              "This bot is only available in AIM.",
-
-            flags: 64
-          }
-        });
-      }
-
-      // CLOSE TICKET MODAL
-
-      if (action === "close") {
-
-        if (!isStaff(interaction)) {
-
-          return Response.json({
-            type: 4,
-
-            data: {
-              content:
-                "Зөвхөн Support Staff ашиглана.",
-
-              flags: 64
-            }
-          });
-        }
-
-        return Response.json({
-
-          type: 9,
-
-          data: {
-
-            custom_id: "close-submit",
-
-            title: "AIM | Close Ticket",
-
-            components: [
-
-              {
-                type: 18,
-
-                label:
-                  "Ticket хаах шалтгаан",
-
-                component: {
-
-                  type: 4,
-
-                  custom_id: "reason",
-
-                  style: 2,
-
-                  placeholder:
-                    "Хаах шалтгаанаа бичнэ үү...",
-
-                  required: true,
-
-                  max_length: 500
-                }
-              }
-            ]
-          }
-        });
-      }
-
-      // VALID INTERACTION TYPES
-
-      if (
-        ![2, 3, 5].includes(
-          interaction.type
-        )
-      ) {
-
-        return new Response(
-          "Invalid interaction.",
-
-          {
-            status: 400
-          }
-        );
-      }
-
-      // RUN BOT ACTION IN VERCEL LIFECYCLE
-
-      waitUntil(
-
-        run(interaction).catch(error => {
-
-          console.error(
-            "AIM BACKGROUND ERROR:",
-            error.message
-          );
-
-        })
-      );
-
-      // ACKNOWLEDGE WITHIN DISCORD TIME LIMIT
-
-      return Response.json({
-
-        type: 5,
-
-        data: {
-          flags: 64
-        }
-      });
-
-    } catch (error) {
-
-      console.error(
-        "AIM ENDPOINT ERROR:",
-        error.message
-      );
-
-      return Response.json(
-
-        {
-          error: "Internal Server Error"
-        },
-
-        {
-          status: 500
-        }
+    if (!valid) {
+      return new Response(
+        "Invalid signature",
+        { status: 401 }
       );
     }
+
+    let i;
+
+    try {
+      i = JSON.parse(
+        raw.toString("utf8")
+      );
+    } catch {
+      return new Response(
+        null,
+        { status: 400 }
+      );
+    }
+
+    // DISCORD PING
+
+    if (i.type === 1) {
+      return Response.json({
+        type: 1
+      });
+    }
+
+    const action =
+      i.data?.custom_id || "";
+
+    if (
+      i.guild_id !== G &&
+      !(
+        action.startsWith("rate:") &&
+        !i.guild_id
+      )
+    ) {
+      return ephemeral(
+        "AIM server only."
+      );
+    }
+
+    // CLOSE REASON MODAL
+
+    if (action === "close") {
+      if (!staff(i)) {
+        return ephemeral(
+          "Support Staff эрх шаардлагатай."
+        );
+      }
+
+      if (
+        !/^\d{17,20}$/.test(
+          i.message?.id || ""
+        )
+      ) {
+        return ephemeral(
+          "Invalid ticket panel."
+        );
+      }
+
+      return Response.json({
+        type: 9,
+
+        data: {
+          custom_id:
+            `close-submit:${i.message.id}`,
+
+          title:
+            "AIM | Close Ticket",
+
+          components: [
+            {
+              type: 18,
+              label:
+                "Ticket хаах шалтгаан",
+
+              component: {
+                type: 4,
+                custom_id: "reason",
+                style: 2,
+                required: true,
+                max_length: 500
+              }
+            }
+          ]
+        }
+      });
+    }
+
+    if (![2, 3, 5].includes(i.type)) {
+      return new Response(
+        null,
+        { status: 400 }
+      );
+    }
+
+    const now = Date.now();
+
+    waitUntil(
+      ctx.run(
+        {
+          deadline: now + 45000,
+          cleanupDeadline: now + 55000
+        },
+        () => run(i)
+      )
+    );
+
+    return Response.json({
+      type: 5,
+
+      data: {
+        flags: 64
+      }
+    });
   }
 };
 
-// =============================================
-// AIM TICKET SYSTEM
+// AIM TICKET SYSTEM V4.1
 // END OF FILE
-// =============================================
