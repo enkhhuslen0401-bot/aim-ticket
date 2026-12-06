@@ -261,3 +261,92 @@ export async function imageLog(ticket, messages, reason) {
 
   return pages;
 }
+
+
+function aimFormatTime(value) {
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        return "Unknown time";
+    }
+
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Asia/Ulaanbaatar",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23"
+        }).formatToParts(date).map(p => [p.type, p.value])
+    );
+
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+function aimMessageName(message) {
+    return message.author?.global_name ||
+           message.author?.username ||
+           "Unknown User";
+}
+
+function aimMessageText(message) {
+    const lines = [];
+
+    if (message.content) {
+        lines.push(message.content);
+    }
+
+    for (const embed of message.embeds || []) {
+        if (embed.title) lines.push(embed.title);
+        if (embed.description) lines.push(embed.description);
+
+        for (const field of embed.fields || []) {
+            lines.push(`${field.name}: ${field.value}`);
+        }
+    }
+
+    for (const attachment of message.attachments || []) {
+        lines.push(`[Attachment] ${attachment.filename}`);
+    }
+
+    return lines.join("\n") || "[No text content]";
+}
+
+function aimTranscriptText(ticket, messages, reason) {
+    const header = [
+        "AIM | TICKET ARCHIVE",
+        `Ticket ID: ${ticket.id}`,
+        `Owner: ${ticket.owner}`,
+        `Assigned Staff: ${ticket.claim || "Unclaimed"}`,
+        `Opened: ${aimFormatTime(ticket.created)}`,
+        `Closed: ${aimFormatTime(ticket.closedAt || Date.now())}`,
+        `Reason: ${reason}`,
+        `Messages: ${messages.length}`,
+        "Timezone: Asia/Ulaanbaatar",
+        "========================================"
+    ];
+
+    const history = messages.map(message => {
+        const time = aimFormatTime(message.timestamp);
+        const name = aimMessageName(message);
+        const text = aimMessageText(message);
+
+        const edited = message.edited_timestamp
+            ? `\nEdited: ${aimFormatTime(message.edited_timestamp)}`
+            : "";
+
+        return `[${time}] ${name}:\n${text}${edited}`;
+    });
+
+    return [...header, ...history].join("\n\n");
+}
+
+export {
+    aimFormatTime as formatTime,
+    aimMessageName as messageName,
+    aimMessageText as messageText,
+    aimTranscriptText as transcriptText
+};
