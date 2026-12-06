@@ -1,3 +1,27 @@
+function getStepLogger(manager) {
+    try {
+        if (manager && typeof manager.getLogger === "function") {
+            return manager.getLogger();
+        }
+    }
+    catch (_error) {
+        // Ignore and fall back to console logger.
+    }
+    return {
+        info: function (message) { if (typeof console !== "undefined" && console.log) { console.log(message); } },
+        warn: function (message) { if (typeof console !== "undefined" && console.warn) { console.warn(message); } },
+        error: function (message) { if (typeof console !== "undefined" && console.error) { console.error(message); } },
+        severe: function (message) { if (typeof console !== "undefined" && console.error) { console.error(message); } }
+    };
+}
+
+/**
+ * STEP Business Rule
+ * Trademark: AI Labz Ltd (TM)
+ * Purpose: Describe the rule intent and expected side effects.
+ * Notes: Keep transactions short and avoid repeated writes in loops.
+ */
+
 import { verifyKey } from "discord-interactions";
 import { waitUntil } from "@vercel/functions";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -85,12 +109,23 @@ const parseMention = text => /^<@(\d{17,20})>$/.exec(text || "")?.[1] || null;
 const field = (name, value, inline = true) => ({ name, value: String(value), inline });
 
 // The channel topic is written ONCE at creation; only immutable metadata lives there.
+/**
+ * STEP business rule function: ticketData.
+ * TODO: Describe purpose, side effects, and expected node/context state.
+ * @param {*} ch
+ */
 function ticketData(ch) {
   if (ch.guild_id !== G || ch.parent_id !== C || !ch.topic?.startsWith("AIM:")) throw Error("Энэ суваг AIM ticket биш.");
   const t = JSON.parse(ch.topic.slice(4));
   if (!/^\d{17,20}$/.test(t.owner || "") || !Object.hasOwn(TYPES, t.kind)) throw Error("Ticket metadata алдаатай.");
   return t;
 }
+/**
+ * STEP business rule function: panelBody.
+ * TODO: Describe purpose, side effects, and expected node/context state.
+ * @param {*} id
+ * @param {*} t
+ */
 function panelBody(id, t) {
   const closing = t.status === "closing";
   const archived = t.status === "archived";
@@ -239,6 +274,11 @@ async function rateTicket(i, u, reply) {
   if (i.message?.id) await patch(i.channel_id, i.message.id, { components: [] }).catch(() => {});
   return reply("Үнэлгээ өгсөнд баярлалаа! " + "⭐".repeat(n));
 }
+/**
+ * STEP business rule function: transcriptMessages.
+ * TODO: Describe purpose, side effects, and expected node/context state.
+ * @param {*} messages
+ */
 function transcriptMessages(messages) {
   for (const m of messages) {
     if (!m.author?.bot && [0, 19].includes(m.type) && !m.content &&
@@ -256,6 +296,12 @@ function transcriptMessages(messages) {
   });
 }
 // Discord-native transcript: chronological, copyable, safe code fences.
+/**
+ * STEP business rule function: historyPages.
+ * TODO: Describe purpose, side effects, and expected node/context state.
+ * @param {*} messages
+ * @param {*} limit
+ */
 function historyPages(messages, limit = 2500) {
   const pages = [];
   let current = "";
