@@ -3,7 +3,7 @@
   "functions": {
     "api/interactions.js": {
       "maxDuration": 60,
-      "includeFiles": "assets/**"
+      "includeFiles": "node_modules/@fontsource/noto-sans/files/noto-sans-*-normal.woff"
     }
   }
 }

@@ -546,15 +546,6 @@ async function createTicket(i, u, reply) {
     );
   }
 
-  if (kind === "join") {
-    await send(ch.id, {
-      content: APPLICATION,
-      allowed_mentions: {
-        parse: []
-      }
-    });
-  }
-
   return reply(
     `🎫 Ticket амжилттай үүслээ: <#${ch.id}>`
   );
@@ -1284,7 +1275,7 @@ export default {
   async fetch(request) {
     if (request.method === "GET") {
       return new Response(
-        "AIM Ticket System V4.2 is running.",
+        "AIM Ticket System V4.1 is running.",
         {
           headers: {
             "Content-Type":
